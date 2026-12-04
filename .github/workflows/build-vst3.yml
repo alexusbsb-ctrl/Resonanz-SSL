@@ -1,1 +1,104 @@
+name: Build Resonanz D-274 VST3
 
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test-dsp:
+    name: Test C++20 Physics & DSP
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compile and run physics unit tests
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror Tests/PianoPhysicsTests.cpp -o resonanz_physics_tests
+          ./resonanz_physics_tests
+
+  build-vst3:
+    name: Build VST3 (${{ matrix.os }})
+    needs: test-dsp
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact_name: Resonanz-D274-VST3-Windows
+          - os: macos-latest
+            artifact_name: Resonanz-D274-VST3-macOS
+          - os: ubuntu-latest
+            artifact_name: Resonanz-D274-VST3-Linux
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux JUCE dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev \
+            libfreetype6-dev \
+            libfontconfig1-dev \
+            libx11-dev \
+            libxrandr-dev \
+            libxinerama-dev \
+            libxcursor-dev \
+            libxcomposite-dev \
+            mesa-common-dev \
+            ninja-build
+
+      - name: Configure CMake
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DRESONANZ_BUILD_TESTS=ON
+
+      - name: Build VST3 & Standalone
+        run: |
+          cmake --build build --config Release --parallel
+
+      - name: Run CTest
+        run: |
+          ctest --test-dir build -C Release --output-on-failure
+
+      - name: Package artifacts (Linux / macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp -R build/ResonanzD274_artefacts/Release/VST3/* dist/
+          if [ -d "build/ResonanzD274_artefacts/Release/AU" ]; then
+            cp -R build/ResonanzD274_artefacts/Release/AU/* dist/
+          fi
+          cd dist
+          zip -r "../${{ matrix.artifact_name }}.zip" .
+
+      - name: Package artifacts (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item -Recurse -Force "build/ResonanzD274_artefacts/Release/VST3/*" dist/
+          Compress-Archive -Path "dist/*" -DestinationPath "${{ matrix.artifact_name }}.zip"
+
+      - name: Upload VST3 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.artifact_name }}.zip
+          if-no-files-found: error
+
+      - name: Attach to GitHub Release (on v* tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.artifact_name }}.zip
