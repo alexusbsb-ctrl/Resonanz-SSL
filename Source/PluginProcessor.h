@@ -25,7 +25,7 @@ class ResonanzAudioProcessor : public juce::AudioProcessor {
   bool acceptsMidi() const override { return true; }
   bool producesMidi() const override { return false; }
   bool isMidiEffect() const override { return false; }
-  double getTailLengthSeconds() const override { return 4.0; }
+  double getTailLengthSeconds() const override { return 6.0; }
 
   int getNumPrograms() override { return static_cast<int>(resonanz::kPresets.size()); }
   int getCurrentProgram() override { return currentPresetIndex.load(); }
@@ -41,6 +41,8 @@ class ResonanzAudioProcessor : public juce::AudioProcessor {
   bool isSostenutoDown() const { return sostenutoState.load(); }
   bool isUnaCordaDown() const { return unaCordaState.load(); }
   int getActiveVoices() const { return activeVoices.load(); }
+  float getOutputPeak() const { return outputPeak.load(); }
+  float getSustainLevel() const { return sustainLevelUI.load(); }
 
   juce::AudioProcessorValueTreeState apvts;
   juce::MidiKeyboardState keyboardState;
@@ -54,6 +56,8 @@ class ResonanzAudioProcessor : public juce::AudioProcessor {
   resonanz::PianoSynthEngine engine;
   std::atomic<int> currentPresetIndex{0};
   std::atomic<int> activeVoices{0};
+  std::atomic<float> outputPeak{0.0f};
+  std::atomic<float> sustainLevelUI{0.0f};
   std::atomic<bool> sustainState{false};
   std::atomic<bool> sostenutoState{false};
   std::atomic<bool> unaCordaState{false};

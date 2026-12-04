@@ -30,6 +30,27 @@ juce::AudioProcessorValueTreeState::ParameterLayout ResonanzAudioProcessor::crea
   params.push_back(std::make_unique<FloatParam>(juce::ParameterID{"stretchTuning", 1}, "Railsback Stretch", Range(0.00f, 1.50f, 0.001f), static_cast<float>(d.stretchTuning)));
   params.push_back(std::make_unique<FloatParam>(juce::ParameterID{"masterVolume", 1}, "Master Volume", Range(0.00f, 1.00f, 0.001f), static_cast<float>(d.masterVolume)));
 
+  params.push_back(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"instrument", 1}, "Instrument", juce::StringArray{"Piano", "Rhodes", "Synth", "Pad", "Harpsichord", "Celesta", "Vibraphone"}, d.instrument));
+
+  // v2.0 - Pianoteq 9-style parameters
+  auto addF = [&params](const char* id, const char* name, float lo, float hi, float step, double def) {
+    params.push_back(std::make_unique<FloatParam>(juce::ParameterID{id, 2}, name, Range(lo, hi, step), static_cast<float>(def)));
+  };
+  addF("velocityCurve", "Velocity Curve", 0.40f, 2.50f, 0.001f, d.velocityCurve);
+  addF("dynamicsDb", "Dynamics (dB)", 20.0f, 60.0f, 0.1f, d.dynamicsDb);
+  addF("condition", "Condition", 0.0f, 1.0f, 0.001f, d.condition);
+  addF("releaseNoise", "Damper Noise", 0.0f, 1.0f, 0.001f, d.releaseNoise);
+  addF("pedalNoise", "Pedal Noise", 0.0f, 1.0f, 0.001f, d.pedalNoise);
+  addF("duplexScale", "Duplex Scale", 0.0f, 1.0f, 0.001f, d.duplexScale);
+  addF("stereoWidth", "Stereo Width", 0.0f, 1.5f, 0.001f, d.stereoWidth);
+  addF("micDistance", "Mic Distance", 0.0f, 1.0f, 0.001f, d.micDistance);
+  addF("roomSize", "Room Size", 0.0f, 1.0f, 0.001f, d.roomSize);
+  addF("pitchBendRange", "Pitch Bend Range", 0.0f, 12.0f, 1.0f, d.pitchBendRange);
+  params.push_back(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"temperament", 2}, "Temperament",
+      juce::StringArray{"Equal", "Werckmeister III", "Kirnberger III", "Vallotti", "Meantone 1/4", "Pythagorean", "Just (major)"}, d.temperament));
+  params.push_back(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"temperamentRoot", 2}, "Temperament Root",
+      juce::StringArray{"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"}, d.temperamentRoot));
+
   return {params.begin(), params.end()};
 }
 
@@ -52,6 +73,19 @@ resonanz::PianoParams ResonanzAudioProcessor::readParamsFromAPVTS() const {
   p.a4Hz = getVal("a4Hz");
   p.stretchTuning = getVal("stretchTuning");
   p.masterVolume = getVal("masterVolume");
+  p.instrument = static_cast<int>(std::lround(getVal("instrument")));
+  p.velocityCurve = getVal("velocityCurve");
+  p.dynamicsDb = getVal("dynamicsDb");
+  p.temperament = static_cast<int>(std::lround(getVal("temperament")));
+  p.temperamentRoot = static_cast<int>(std::lround(getVal("temperamentRoot")));
+  p.condition = getVal("condition");
+  p.releaseNoise = getVal("releaseNoise");
+  p.pedalNoise = getVal("pedalNoise");
+  p.duplexScale = getVal("duplexScale");
+  p.stereoWidth = getVal("stereoWidth");
+  p.micDistance = getVal("micDistance");
+  p.roomSize = getVal("roomSize");
+  p.pitchBendRange = getVal("pitchBendRange");
   return p;
 }
 
@@ -74,6 +108,19 @@ void ResonanzAudioProcessor::applyPresetParams(const resonanz::PianoParams& p) {
   setParam("a4Hz", p.a4Hz);
   setParam("stretchTuning", p.stretchTuning);
   setParam("masterVolume", p.masterVolume);
+  setParam("instrument", static_cast<double>(p.instrument));
+  setParam("velocityCurve", p.velocityCurve);
+  setParam("dynamicsDb", p.dynamicsDb);
+  setParam("temperament", static_cast<double>(p.temperament));
+  setParam("temperamentRoot", static_cast<double>(p.temperamentRoot));
+  setParam("condition", p.condition);
+  setParam("releaseNoise", p.releaseNoise);
+  setParam("pedalNoise", p.pedalNoise);
+  setParam("duplexScale", p.duplexScale);
+  setParam("stereoWidth", p.stereoWidth);
+  setParam("micDistance", p.micDistance);
+  setParam("roomSize", p.roomSize);
+  setParam("pitchBendRange", p.pitchBendRange);
 }
 
 void ResonanzAudioProcessor::prepareToPlay(double sampleRate, int) {
@@ -118,6 +165,7 @@ void ResonanzAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
       const bool down = (vals & 1) != 0;
       sustainState.store(down);
       engine.setSustain(down);
+      sustainLevelUI.store(down ? 1.0f : 0.0f);
     }
     if (mask & 2) {
       const bool down = (vals & 2) != 0;
@@ -152,8 +200,11 @@ void ResonanzAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
       const int cc = msg.getControllerNumber();
       const bool down = msg.getControllerValue() >= 64;
       if (cc == 64) {
-        sustainState.store(down);
-        engine.setSustain(down);
+        // Continuous CC64 -> half-pedaling
+        const double level = static_cast<double>(msg.getControllerValue()) / 127.0;
+        engine.setSustainLevel(level);
+        sustainState.store(engine.getSustainLevel() >= 0.5);
+        sustainLevelUI.store(static_cast<float>(engine.getSustainLevel()));
       } else if (cc == 66) {
         sostenutoState.store(down);
         engine.setSostenuto(down);
@@ -161,9 +212,12 @@ void ResonanzAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
         unaCordaState.store(down);
         engine.setUnaCorda(down);
       }
+    } else if (msg.isPitchWheel()) {
+      engine.setPitchBend((static_cast<double>(msg.getPitchWheelValue()) - 8192.0) / 8192.0);
     } else if (msg.isAllNotesOff() || msg.isAllSoundOff()) {
       engine.allNotesOff();
       sustainState.store(false);
+      sustainLevelUI.store(0.0f);
       sostenutoState.store(false);
     }
   }
@@ -174,6 +228,7 @@ void ResonanzAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
   }
 
   activeVoices.store(engine.getActiveVoiceCount());
+  outputPeak.store(std::max(engine.getOutputPeak(), outputPeak.load() * 0.85f));
 }
 
 void ResonanzAudioProcessor::setCurrentProgram(int index) {

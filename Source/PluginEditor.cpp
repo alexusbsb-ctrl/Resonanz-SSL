@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "BinaryData.h"
 
 namespace {
 constexpr uint32_t kBgDark = 0xff121110;
@@ -7,6 +8,23 @@ constexpr uint32_t kBorderCol = 0xff302c28;
 constexpr uint32_t kBrass = 0xffd4a259;
 constexpr uint32_t kIvory = 0xfff2ece1;
 constexpr uint32_t kMuted = 0xff9e9589;
+constexpr int kStageY = 76;
+constexpr int kStageH = 220;
+constexpr int kShift = kStageH + 12; // everything below the stage moves down
+
+struct StageImage { const char* data; int size; const char* caption; };
+
+StageImage stageForInstrument(int idx) {
+  switch (idx) {
+    case 1: return {BinaryData::stage_electric_piano_jpg, BinaryData::stage_electric_piano_jpgSize, "RHODES"};
+    case 2: return {BinaryData::stage_synth_jpg, BinaryData::stage_synth_jpgSize, "SYNTH"};
+    case 3: return {BinaryData::stage_synth_jpg, BinaryData::stage_synth_jpgSize, "PAD"};
+    case 4: return {BinaryData::stage_harpsichord_jpg, BinaryData::stage_harpsichord_jpgSize, "CRAVO"};
+    case 5: return {BinaryData::stage_mallets_jpg, BinaryData::stage_mallets_jpgSize, "CELESTA"};
+    case 6: return {BinaryData::stage_mallets_jpg, BinaryData::stage_mallets_jpgSize, "VIBRAFONE"};
+    default: return {BinaryData::stage_grand_piano_jpg, BinaryData::stage_grand_piano_jpgSize, "PIANO ACUSTICO"};
+  }
+}
 } // namespace
 
 ResonanzLookAndFeel::ResonanzLookAndFeel() {
@@ -89,19 +107,53 @@ ResonanzAudioProcessorEditor::ResonanzAudioProcessorEditor(ResonanzAudioProcesso
   voiceLabel.setFont(juce::Font(juce::FontOptions(13.0f)));
   addAndMakeVisible(voiceLabel);
 
+  auto setupChoice = [this](juce::ComboBox& box, const char* paramId,
+                             std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>& att) {
+    if (auto* choice = dynamic_cast<juce::AudioParameterChoice*>(processorRef.apvts.getParameter(paramId))) {
+      box.addItemList(choice->choices, 1);
+    }
+    addAndMakeVisible(box);
+    att = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(processorRef.apvts, paramId, box);
+  };
+  setupChoice(instrumentBox, "instrument", instrumentAttachment);
+  setupChoice(temperamentBox, "temperament", temperamentAttachment);
+  setupChoice(rootBox, "temperamentRoot", rootAttachment);
+  for (auto* l : {&temperamentLabel, &rootLabel}) {
+    l->setColour(juce::Label::textColourId, juce::Colour(kMuted));
+    l->setFont(juce::Font(juce::FontOptions(12.0f)));
+    addAndMakeVisible(*l);
+  }
+  temperamentLabel.setText("Temperamento", juce::dontSendNotification);
+  rootLabel.setText("Tonica", juce::dontSendNotification);
+
+  // MARTELO
   setupKnob(knobs[0], "hammerHardness", "Dureza", "");
   setupKnob(knobs[1], "strikePoint", "Ponto", "");
   setupKnob(knobs[2], "actionNoise", "Mecanismo", "");
-  setupKnob(knobs[3], "stiffness", "Rigidez B", "");
-  setupKnob(knobs[4], "unisonWidth", "Unissono", " ct");
-  setupKnob(knobs[5], "sympathetic", "Simpatica", "");
-  setupKnob(knobs[6], "soundboardResonance", "Tampo", "");
-  setupKnob(knobs[7], "lidPosition", "Tampa", "");
-  setupKnob(knobs[8], "decayScale", "Decaimento", "x");
-  setupKnob(knobs[9], "reverbMix", "Sala", "");
-  setupKnob(knobs[10], "a4Hz", "A4", " Hz");
-  setupKnob(knobs[11], "stretchTuning", "Railsback", "");
-  setupKnob(knobs[12], "masterVolume", "Volume", "");
+  setupKnob(knobs[3], "velocityCurve", "Curva Vel.", "");
+  setupKnob(knobs[4], "dynamicsDb", "Dinamica", " dB");
+  // CORDAS
+  setupKnob(knobs[5], "stiffness", "Rigidez B", "");
+  setupKnob(knobs[6], "unisonWidth", "Unissono", " ct");
+  setupKnob(knobs[7], "sympathetic", "Simpatica", "");
+  setupKnob(knobs[8], "duplexScale", "Duplex", "");
+  setupKnob(knobs[9], "condition", "Condicao", "");
+  // TAMPO & MECANICA
+  setupKnob(knobs[10], "soundboardResonance", "Tampo", "");
+  setupKnob(knobs[11], "lidPosition", "Tampa", "");
+  setupKnob(knobs[12], "decayScale", "Decaimento", "x");
+  setupKnob(knobs[13], "releaseNoise", "Abafador", "");
+  setupKnob(knobs[14], "pedalNoise", "Ruido Pedal", "");
+  // SALA & MICROFONE
+  setupKnob(knobs[15], "reverbMix", "Sala", "");
+  setupKnob(knobs[16], "roomSize", "Tamanho", "");
+  setupKnob(knobs[17], "micDistance", "Dist. Mic", "");
+  setupKnob(knobs[18], "stereoWidth", "Estereo", "");
+  setupKnob(knobs[19], "masterVolume", "Volume", "");
+  // AFINACAO
+  setupKnob(knobs[20], "a4Hz", "A4", " Hz");
+  setupKnob(knobs[21], "stretchTuning", "Railsback", "");
+  setupKnob(knobs[22], "pitchBendRange", "Pitch Bend", " st");
 
   auto wirePedal = [this](juce::TextButton& btn, int cc) {
     btn.setClickingTogglesState(true);
@@ -117,8 +169,8 @@ ResonanzAudioProcessorEditor::ResonanzAudioProcessorEditor(ResonanzAudioProcesso
   keyboard.setKeyWidth(22.0f);
   addAndMakeVisible(keyboard);
 
-  setSize(940, 560);
-  startTimerHz(15);
+  setSize(1180, 660 + kShift);
+  startTimerHz(24);
 }
 
 ResonanzAudioProcessorEditor::~ResonanzAudioProcessorEditor() {
@@ -147,7 +199,26 @@ void ResonanzAudioProcessorEditor::setupKnob(
 }
 
 void ResonanzAudioProcessorEditor::timerCallback() {
-  voiceLabel.setText("Vozes: " + juce::String(processorRef.getActiveVoices()) + " / 24", juce::dontSendNotification);
+  voiceLabel.setText("Vozes: " + juce::String(processorRef.getActiveVoices()) + " / " + juce::String(resonanz::kMaxVoices), juce::dontSendNotification);
+  meterLevel = processorRef.getOutputPeak();
+  sustainLevel = processorRef.getSustainLevel();
+  presetBox.setSelectedId(processorRef.getCurrentProgram() + 1, juce::dontSendNotification);
+  repaint(getWidth() - 200, 0, 200, 64);
+  repaint(0, 440 + kShift, getWidth(), 50);
+  if (auto* inst = processorRef.apvts.getRawParameterValue("instrument")) {
+    const int idx = static_cast<int>(std::lround(inst->load()));
+    if (idx != currentInstrument) {
+      currentInstrument = idx;
+      const auto st = stageForInstrument(idx);
+      stageImage = juce::ImageCache::getFromMemory(st.data, st.size);
+      stageCaption = st.caption;
+      stageFade = 0.0f;
+    }
+  }
+  if (stageFade < 1.0f) {
+    stageFade = std::min(1.0f, stageFade + 0.12f);
+    repaint(0, kStageY, getWidth(), kStageH);
+  }
   unaCordaBtn.setToggleState(processorRef.isUnaCordaDown(), juce::dontSendNotification);
   sostenutoBtn.setToggleState(processorRef.isSostenutoDown(), juce::dontSendNotification);
   sustainBtn.setToggleState(processorRef.isSustainDown(), juce::dontSendNotification);
@@ -156,7 +227,6 @@ void ResonanzAudioProcessorEditor::timerCallback() {
 void ResonanzAudioProcessorEditor::paint(juce::Graphics& g) {
   g.fillAll(juce::Colour(kBgDark));
 
-  // Top header bar
   g.setColour(juce::Colour(kPanelBg));
   g.fillRect(0, 0, getWidth(), 64);
   g.setColour(juce::Colour(kBorderCol));
@@ -165,72 +235,121 @@ void ResonanzAudioProcessorEditor::paint(juce::Graphics& g) {
   g.setColour(juce::Colour(kBrass));
   g.setFont(juce::Font(juce::FontOptions(22.0f, juce::Font::bold)));
   g.drawText("RESONANZ D-274", 20, 10, 260, 26, juce::Justification::centredLeft);
-
   g.setColour(juce::Colour(kMuted));
   g.setFont(juce::Font(juce::FontOptions(12.0f)));
-  g.drawText("Modelagem Fisica de Piano de Cauda - VST3", 20, 36, 300, 18, juce::Justification::centredLeft);
+  g.drawText("Modelagem Fisica v2.0 - VST3", 20, 36, 300, 18, juce::Justification::centredLeft);
 
-  // Four parameter group cards
-  const char* titles[4] = {"MARTELO", "CORDAS", "TAMPO HARMONICO", "SALA & AFINACAO"};
-  const int pad = 16;
-  const int gap = 12;
-  const int topY = 80;
-  const int panelH = 292;
-  const int colW = (getWidth() - pad * 2 - gap * 3) / 4;
+  // Output meter (header, right)
+  {
+    const auto meter = juce::Rectangle<float>(static_cast<float>(getWidth() - 36), 12.0f, 12.0f, 40.0f);
+    g.setColour(juce::Colour(kBorderCol));
+    g.fillRoundedRectangle(meter, 3.0f);
+    const float h = meter.getHeight() * juce::jlimit(0.0f, 1.0f, meterLevel);
+    g.setColour(meterLevel > 0.95f ? juce::Colour(0xffd9534f) : juce::Colour(kBrass));
+    g.fillRoundedRectangle(meter.withTop(meter.getBottom() - h), 3.0f);
+  }
 
-  for (int i = 0; i < 4; ++i) {
+  // Instrument stage: picture of the selected instrument in the centre
+  {
+    const auto stage = juce::Rectangle<float>(16.0f, static_cast<float>(kStageY), static_cast<float>(getWidth() - 32), static_cast<float>(kStageH));
+    juce::Path clip;
+    clip.addRoundedRectangle(stage, 10.0f);
+    g.saveState();
+    g.reduceClipRegion(clip);
+    g.setColour(juce::Colour(0xff0b0a09));
+    g.fillRect(stage);
+    if (stageImage.isValid()) {
+      g.setOpacity(stageFade);
+      g.drawImage(stageImage, stage, juce::RectanglePlacement::centred | juce::RectanglePlacement::fillDestination);
+      g.setOpacity(1.0f);
+    }
+    // Vignette: darken edges and bottom so the caption reads well
+    g.setGradientFill(juce::ColourGradient(juce::Colours::transparentBlack, stage.getCentreX(), stage.getY(),
+                                           juce::Colour(0xe0121110), stage.getCentreX(), stage.getBottom(), false));
+    g.fillRect(stage.withTop(stage.getCentreY()));
+    g.setGradientFill(juce::ColourGradient(juce::Colour(0xc0121110), stage.getX(), 0.0f,
+                                           juce::Colours::transparentBlack, stage.getX() + 220.0f, 0.0f, false));
+    g.fillRect(stage.withWidth(220.0f));
+    g.setGradientFill(juce::ColourGradient(juce::Colours::transparentBlack, stage.getRight() - 220.0f, 0.0f,
+                                           juce::Colour(0xc0121110), stage.getRight(), 0.0f, false));
+    g.fillRect(stage.withLeft(stage.getRight() - 220.0f));
+    g.restoreState();
+    g.setColour(juce::Colour(kBorderCol));
+    g.drawRoundedRectangle(stage, 10.0f, 1.0f);
+
+    g.setColour(juce::Colour(kBrass).withAlpha(stageFade));
+    g.setFont(juce::Font(juce::FontOptions(26.0f, juce::Font::bold)));
+    g.drawText(stageCaption, stage.withTrimmedBottom(14.0f), juce::Justification::centredBottom);
+    g.setColour(juce::Colour(kBrass).withAlpha(0.8f * stageFade));
+    g.fillRect(stage.getCentreX() - 30.0f, stage.getBottom() - 10.0f, 60.0f, 2.0f);
+  }
+
+  const char* titles[5] = {"MARTELO", "CORDAS", "TAMPO & MECANICA", "SALA & MICROFONE", "AFINACAO"};
+  const int pad = 16, gap = 12, topY = 80 + kShift, panelH = 350;
+  const int colW = (getWidth() - pad * 2 - gap * 4) / 5;
+  for (int i = 0; i < 5; ++i) {
     const int x = pad + i * (colW + gap);
     const auto rect = juce::Rectangle<float>(static_cast<float>(x), static_cast<float>(topY), static_cast<float>(colW), static_cast<float>(panelH));
     g.setColour(juce::Colour(kPanelBg));
     g.fillRoundedRectangle(rect, 8.0f);
     g.setColour(juce::Colour(kBorderCol));
     g.drawRoundedRectangle(rect, 8.0f, 1.0f);
-
     g.setColour(juce::Colour(kBrass));
     g.setFont(juce::Font(juce::FontOptions(11.5f, juce::Font::bold)));
     g.drawText(titles[i], x + 12, topY + 10, colW - 24, 18, juce::Justification::centredLeft);
   }
+
+  // Half-pedal position bar under the sustain button
+  const auto bar = juce::Rectangle<float>(static_cast<float>(sustainBtn.getX()), static_cast<float>(sustainBtn.getBottom() + 5), static_cast<float>(sustainBtn.getWidth()), 5.0f);
+  g.setColour(juce::Colour(kBorderCol));
+  g.fillRoundedRectangle(bar, 2.5f);
+  g.setColour(juce::Colour(kBrass));
+  g.fillRoundedRectangle(bar.withWidth(bar.getWidth() * juce::jlimit(0.0f, 1.0f, sustainLevel)), 2.5f);
 }
 
 void ResonanzAudioProcessorEditor::resized() {
-  presetBox.setBounds(getWidth() / 2 - 120, 17, 240, 30);
-  voiceLabel.setBounds(getWidth() - 160, 20, 140, 24);
+  presetBox.setBounds(getWidth() / 2 - 250, 17, 260, 30);
+  instrumentBox.setBounds(getWidth() / 2 + 20, 17, 170, 30);
+  voiceLabel.setBounds(getWidth() - 200, 20, 150, 24);
 
-  const int pad = 16;
-  const int gap = 12;
-  const int topY = 80;
-  const int colW = (getWidth() - pad * 2 - gap * 3) / 4;
+  const int pad = 16, gap = 12, topY = 80 + kShift;
+  const int colW = (getWidth() - pad * 2 - gap * 4) / 5;
+  const int cellH = 104;
 
-  auto layoutGroup = [&](int colIdx, int startIdx, int count) {
+  auto cell = [&](int colIdx, int i, int& kx, int& ky, int& cellW) {
     const int x = pad + colIdx * (colW + gap);
-    const int cols = 2;
-    const int cellW = (colW - 16) / cols;
-    const int cellH = 118;
+    cellW = (colW - 16) / 2;
+    kx = x + 8 + (i % 2) * cellW;
+    ky = topY + 32 + (i / 2) * cellH;
+  };
+  auto layoutGroup = [&](int colIdx, int startIdx, int count) {
     for (int i = 0; i < count; ++i) {
-      const int r = i / cols;
-      const int c = i % cols;
-      const int kx = x + 8 + c * cellW;
-      const int ky = topY + 34 + r * cellH;
+      int kx, ky, cw;
+      cell(colIdx, i, kx, ky, cw);
       auto& unit = knobs[static_cast<size_t>(startIdx + i)];
-      unit.label.setBounds(kx, ky, cellW, 18);
-      unit.slider.setBounds(kx, ky + 18, cellW, cellH - 20);
+      unit.label.setBounds(kx, ky, cw, 18);
+      unit.slider.setBounds(kx, ky + 18, cw, cellH - 20);
     }
   };
+  layoutGroup(0, 0, 5);
+  layoutGroup(1, 5, 5);
+  layoutGroup(2, 10, 5);
+  layoutGroup(3, 15, 5);
+  layoutGroup(4, 20, 3);
 
-  layoutGroup(0, 0, 3);
-  layoutGroup(1, 3, 3);
-  layoutGroup(2, 6, 3);
-  layoutGroup(3, 9, 4);
+  // Temperament selectors fill the remaining tuning cells
+  const int tx = pad + 4 * (colW + gap) + 12;
+  const int ty = topY + 32 + 2 * cellH;
+  temperamentLabel.setBounds(tx, ty + 4, colW - 24, 16);
+  temperamentBox.setBounds(tx, ty + 20, colW - 24, 26);
+  rootLabel.setBounds(tx, ty + 50, colW - 24, 16);
+  rootBox.setBounds(tx, ty + 66, colW - 24, 26);
 
-  // Pedals row
-  const int pedalY = 386;
-  const int pedalW = 160;
-  const int pedalGap = 16;
+  const int pedalY = 446 + kShift, pedalW = 170, pedalGap = 16;
   const int startX = (getWidth() - (pedalW * 3 + pedalGap * 2)) / 2;
   unaCordaBtn.setBounds(startX, pedalY, pedalW, 30);
   sostenutoBtn.setBounds(startX + pedalW + pedalGap, pedalY, pedalW, 30);
   sustainBtn.setBounds(startX + (pedalW + pedalGap) * 2, pedalY, pedalW, 30);
 
-  // Interactive MIDI keyboard at bottom
-  keyboard.setBounds(16, 430, getWidth() - 32, getHeight() - 444);
+  keyboard.setBounds(16, 496 + kShift, getWidth() - 32, getHeight() - 510 - kShift);
 }

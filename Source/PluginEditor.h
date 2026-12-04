@@ -46,9 +46,24 @@ class ResonanzAudioProcessorEditor : public juce::AudioProcessorEditor, private 
   ResonanzLookAndFeel lookAndFeel;
 
   juce::ComboBox presetBox;
+  juce::ComboBox instrumentBox;
+  juce::ComboBox temperamentBox;
+  juce::ComboBox rootBox;
   juce::Label voiceLabel;
+  juce::Label temperamentLabel;
+  juce::Label rootLabel;
+  std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> instrumentAttachment;
+  std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> temperamentAttachment;
+  std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> rootAttachment;
+  juce::Image stageImage;
+  juce::String stageCaption;
+  int currentInstrument = -1;
+  float stageFade = 0.0f;
+  float meterLevel = 0.0f;
+  float sustainLevel = 0.0f;
 
-  std::array<KnobUnit, 13> knobs;
+  static constexpr int kNumKnobs = 23;
+  std::array<KnobUnit, kNumKnobs> knobs;
   juce::TextButton unaCordaBtn{"Una Corda (CC67)"};
   juce::TextButton sostenutoBtn{"Sostenuto (CC66)"};
   juce::TextButton sustainBtn{"Sustain (CC64)"};

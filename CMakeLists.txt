@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(ResonanzD274 VERSION 1.0.0 LANGUAGES C CXX)
+project(ResonanzD274 VERSION 2.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -51,6 +51,15 @@ target_sources(ResonanzD274
     Source/PluginEditor.cpp
 )
 
+juce_add_binary_data(ResonanzAssets
+  SOURCES
+    Assets/stage_grand_piano.jpg
+    Assets/stage_electric_piano.jpg
+    Assets/stage_synth.jpg
+    Assets/stage_harpsichord.jpg
+    Assets/stage_mallets.jpg
+)
+
 target_include_directories(ResonanzD274 PRIVATE Source)
 
 target_compile_definitions(ResonanzD274
@@ -63,6 +72,7 @@ target_compile_definitions(ResonanzD274
 
 target_link_libraries(ResonanzD274
   PRIVATE
+    ResonanzAssets
     juce::juce_audio_utils
     juce::juce_audio_processors
     juce::juce_gui_extra
