@@ -1,0 +1,141 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+
+using APVTS = juce::AudioProcessorValueTreeState;
+ResonanzSSLAudioProcessor::ResonanzSSLAudioProcessor()
+ : AudioProcessor (BusesProperties().withInput ("In", juce::AudioChannelSet::stereo(), true)
+                                    .withOutput ("Out", juce::AudioChannelSet::stereo(), true)),
+   apvts (*this, nullptr, "PARAMS", createLayout()) {}
+
+APVTS::ParameterLayout ResonanzSSLAudioProcessor::createLayout() {
+    std::vector<std::unique_ptr<juce::RangedAudioParameter>> p;
+    auto f = [&] (const char* id, const char* n, float a, float b, float d, float skew = 1.f) {
+        p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { id, 1 }, n,
+                     juce::NormalisableRange<float> (a, b, 0.01f, skew), d)); };
+    f ("drive", "Input Drive", 0.f, 24.f, 6.f);
+    f ("hpf", "HPF", 16.f, 350.f, 16.f, 0.4f);
+    f ("low", "Low dB", -15.f, 15.f, 0.f);  f ("lmid", "LMF dB", -15.f, 15.f, 0.f);
+    f ("lmidf", "LMF Hz", 200.f, 2500.f, 600.f, 0.4f);
+    f ("hmid", "HMF dB", -15.f, 15.f, 0.f); f ("hmidf", "HMF Hz", 1500.f, 7000.f, 3000.f, 0.4f);
+    f ("high", "High dB", -15.f, 15.f, 0.f);
+    f ("thresh", "Comp Thresh", -30.f, 0.f, -10.f);
+    p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { "ratio", 1 }, "Ratio", juce::StringArray { "2:1", "4:1", "10:1" }, 1));
+    p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { "attack", 1 }, "Attack", juce::StringArray { "0.1", "0.3", "1", "3", "10", "30" }, 3));
+    p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { "release", 1 }, "Release", juce::StringArray { "0.1", "0.3", "0.6", "1.2", "Auto" }, 4));
+    f ("makeup", "Makeup", 0.f, 15.f, 0.f);
+    f ("output", "Output", -24.f, 12.f, 0.f);
+    f ("mix", "Mix", 0.f, 100.f, 100.f);
+    p.push_back (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "clip", 1 }, "Safety Clipper", true));
+    return { p.begin(), p.end() };
+}
+
+bool ResonanzSSLAudioProcessor::isBusesLayoutSupported (const BusesLayout& l) const {
+    auto o = l.getMainOutputChannelSet();
+    return (o == juce::AudioChannelSet::stereo() || o == juce::AudioChannelSet::mono()) && o == l.getMainInputChannelSet();
+}
+
+void ResonanzSSLAudioProcessor::prepareToPlay (double s, int block) {
+    sr = s; os.initProcessing ((size_t) block); setLatencySamples ((int) os.getLatencyInSamples());
+    for (auto* a : { &hpf, &low, &lmid, &hmid, &high }) for (auto& x : *a) x.reset();
+    compEnv = 0; limEnv = 1; updateFilters();
+}
+
+void ResonanzSSLAudioProcessor::updateFilters() {
+    using C = juce::dsp::IIR::Coefficients<float>;
+    auto v = [&] (const char* id) { return apvts.getRawParameterValue (id)->load(); };
+    auto db = [] (float d) { return juce::Decibels::decibelsToGain (d); };
+    auto H = C::makeHighPass (sr, v ("hpf"), 0.707f);
+    auto L = C::makeLowShelf (sr, 100.f, 0.6f, db (v ("low")));
+    // Q proporcional ao ganho (comportamento "E-series" / Q dinâmico)
+    auto qd = [] (float g) { return 0.7f + std::abs (g) / 15.f * 1.8f; };
+    auto M1 = C::makePeakFilter (sr, v ("lmidf"), qd (v ("lmid")), db (v ("lmid")));
+    auto M2 = C::makePeakFilter (sr, v ("hmidf"), qd (v ("hmid")), db (v ("hmid")));
+    auto Hi = C::makeHighShelf (sr, 10000.f, 0.6f, db (v ("high")));
+    for (int c = 0; c < 2; ++c) { *hpf[c].coefficients = *H; *low[c].coefficients = *L;
+        *lmid[c].coefficients = *M1; *hmid[c].coefficients = *M2; *high[c].coefficients = *Hi; }
+}
+
+static inline float sanitize (float x) noexcept {
+    if (! std::isfinite (x)) return 0.f;                 // NaN / Inf
+    if (std::abs (x) < 1.0e-15f) return 0.f;             // denormals
+    return x;
+}
+
+void ResonanzSSLAudioProcessor::processBlock (juce::AudioBuffer<float>& buf, juce::MidiBuffer&) {
+    juce::ScopedNoDenormals noDenormals;
+    const int nCh = juce::jmin (2, buf.getNumChannels()), n = buf.getNumSamples();
+    for (int c = nCh; c < getTotalNumOutputChannels(); ++c) buf.clear (c, 0, n);
+    updateFilters();
+    auto v = [&] (const char* id) { return apvts.getRawParameterValue (id)->load(); };
+    const float drive = juce::Decibels::decibelsToGain (v ("drive"));
+    const float thr = v ("thresh"), ratio = std::array<float,3> { 2.f, 4.f, 10.f } [(int) v ("ratio")];
+    const float atkMs = std::array<float,6> { .1f, .3f, 1, 3, 10, 30 } [(int) v ("attack")];
+    const int relIdx = (int) v ("release");
+    const float relMs = relIdx < 4 ? std::array<float,4> { 100, 300, 600, 1200 } [relIdx] : 0.f;
+    const float makeup = juce::Decibels::decibelsToGain (v ("makeup"));
+    const float outG = juce::Decibels::decibelsToGain (v ("output")), mix = v ("mix") / 100.f;
+    const bool clip = v ("clip") > 0.5f;
+
+    juce::AudioBuffer<float> dry; dry.makeCopyOf (buf, true);
+
+    // Pré-amp com oversampling 4x (reduz aliasing da saturação)
+    juce::dsp::AudioBlock<float> blk (buf.getArrayOfWritePointers(), (size_t) nCh, (size_t) n);
+    auto up = os.processSamplesUp (blk);
+    for (size_t c = 0; c < up.getNumChannels(); ++c) {
+        auto* d = up.getChannelPointer (c);
+        for (size_t i = 0; i < up.getNumSamples(); ++i) d[i] = pre[c].process (d[i], drive);
+    }
+    os.processSamplesDown (blk);
+
+    const float aC = std::exp (-1.f / (0.001f * atkMs * (float) sr));
+    const float limRel = std::exp (-1.f / (0.05f * (float) sr));
+    float maxGr = 0, pk[2] {};
+    for (int i = 0; i < n; ++i) {
+        float s[2] {};
+        for (int c = 0; c < nCh; ++c) {
+            float x = buf.getSample (c, i);
+            x = high[c].processSample (hmid[c].processSample (lmid[c].processSample (low[c].processSample (hpf[c].processSample (x)))));
+            s[c] = x;
+        }
+        // Bus compressor VCA (sidechain estéreo linkado, feed-forward)
+        float det = juce::jmax (std::abs (s[0]), nCh > 1 ? std::abs (s[1]) : 0.f);
+        float lvl = juce::Decibels::gainToDecibels (det, -120.f);
+        float over = juce::jmax (0.f, lvl - thr), gr = over * (1.f - 1.f / ratio);
+        float rMs = relMs > 0 ? relMs : juce::jlimit (100.f, 1200.f, 100.f + compEnv * 80.f); // auto release
+        float rC = std::exp (-1.f / (0.001f * rMs * (float) sr));
+        compEnv = gr > compEnv ? aC * compEnv + (1 - aC) * gr : rC * compEnv + (1 - rC) * gr;
+        compEnv = sanitize (compEnv);
+        maxGr = juce::jmax (maxGr, compEnv);
+        float g = juce::Decibels::decibelsToGain (-compEnv) * makeup;
+        for (int c = 0; c < nCh; ++c) {
+            float y = outT[c].process (s[c] * g, 1.2f);               // transformador de saída
+            y = (y * mix + dry.getSample (c, i) * (1 - mix)) * outG;
+            s[c] = y;
+        }
+        // Limiter de segurança (brickwall -0.3 dBFS, linkado)
+        const float ceil = 0.966f;
+        float peak = juce::jmax (std::abs (s[0]), std::abs (s[1]));
+        float target = peak > ceil ? ceil / peak : 1.f;
+        limEnv = target < limEnv ? target : limRel * limEnv + (1 - limRel) * target;
+        for (int c = 0; c < nCh; ++c) {
+            float y = s[c] * limEnv;
+            if (clip) y = std::abs (y) < 0.9f ? y : std::copysign (0.9f + 0.1f * std::tanh ((std::abs (y) - 0.9f) * 10.f), y); // soft clip
+            y = juce::jlimit (-1.f, 1.f, sanitize (y));                // proteção final NaN/denormal/hard ceiling
+            buf.setSample (c, i, y);
+            pk[c] = juce::jmax (pk[c], std::abs (y));
+        }
+    }
+    // Balística VU (~300 ms)
+    const float vuC = std::exp (-(float) n / (0.3f * (float) sr));
+    for (int c = 0; c < 2; ++c) vuState[c] = sanitize (vuC * vuState[c] + (1 - vuC) * pk[nCh > 1 ? c : 0]);
+    vuL = vuState[0]; vuR = vuState[1]; grMeter = maxGr;
+}
+
+void ResonanzSSLAudioProcessor::getStateInformation (juce::MemoryBlock& d) {
+    if (auto x = apvts.copyState().createXml()) copyXmlToBinary (*x, d);
+}
+void ResonanzSSLAudioProcessor::setStateInformation (const void* d, int s) {
+    if (auto x = getXmlFromBinary (d, s)) apvts.replaceState (juce::ValueTree::fromXml (*x));
+}
+juce::AudioProcessorEditor* ResonanzSSLAudioProcessor::createEditor() { return new ResonanzSSLAudioProcessorEditor (*this); }
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new ResonanzSSLAudioProcessor(); }

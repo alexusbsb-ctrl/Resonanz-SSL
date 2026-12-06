@@ -1,0 +1,33 @@
+#pragma once
+#include "PluginProcessor.h"
+
+class VintageLnF : public juce::LookAndFeel_V4 {
+public:
+    void drawRotarySlider (juce::Graphics&, int, int, int, int, float, float, float, juce::Slider&) override;
+};
+
+class VUMeter : public juce::Component {
+public:
+    float value = 0; juce::String label;
+    void paint (juce::Graphics&) override;
+};
+
+class ResonanzSSLAudioProcessorEditor : public juce::AudioProcessorEditor, private juce::Timer {
+public:
+    explicit ResonanzSSLAudioProcessorEditor (ResonanzSSLAudioProcessor&);
+    ~ResonanzSSLAudioProcessorEditor() override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+private:
+    void timerCallback() override;
+    ResonanzSSLAudioProcessor& proc;
+    VintageLnF lnf;
+    VUMeter vuL, vuR, vuGR;
+    juce::OwnedArray<juce::Slider> knobs;
+    juce::OwnedArray<juce::Label> labels;
+    juce::OwnedArray<juce::AudioProcessorValueTreeState::SliderAttachment> att;
+    juce::ComboBox ratio, attack, release;
+    juce::ToggleButton clipBtn { "SAFETY CLIP" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> rA, aA, reA;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> cA;
+};
