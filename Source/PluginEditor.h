@@ -6,9 +6,11 @@ public:
     void drawRotarySlider (juce::Graphics&, int, int, int, int, float, float, float, juce::Slider&) override;
 };
 
+// Medidor de LEDs estilo console. Modo nível: value = RMS linear (0 VU = -14 dBFS).
+// Modo GR: value = redução de ganho em dB (acende de cima para baixo).
 class VUMeter : public juce::Component {
 public:
-    float value = 0; juce::String label;
+    float value = 0; juce::String label; bool grMode = false;
     void paint (juce::Graphics&) override;
 };
 
