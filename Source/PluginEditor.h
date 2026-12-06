@@ -26,7 +26,7 @@ private:
     juce::OwnedArray<juce::Slider> knobs;
     juce::OwnedArray<juce::Label> labels;
     juce::OwnedArray<juce::AudioProcessorValueTreeState::SliderAttachment> att;
-    juce::ComboBox ratio, attack, release;
+    juce::ComboBox ratio, attack, release, presetBox;
     juce::ToggleButton clipBtn { "SAFETY CLIP" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> rA, aA, reA;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> cA;

@@ -35,8 +35,8 @@ void VUMeter::paint (juce::Graphics& g) {
         g.drawText (juce::String ((int) m), juce::Rectangle<float> (0, 0, 24, 12).withCentre ({ cx + std::sin (a) * R * 0.98f, cy - std::cos (a) * R * 0.98f }), juce::Justification::centred);
     }
     g.setColour (ink); g.drawText (label, face.removeFromBottom (face.getHeight() * 0.35f), juce::Justification::centred);
-    float vu = juce::Decibels::gainToDecibels (value, -40.f) + 18.f - 18.f; // 0 VU = -18 dBFS
-    vu = juce::Decibels::gainToDecibels (value * 7.94f, -40.f);
+    // value = nível RMS linear. Calibração: 0 VU = -14 dBFS RMS (ganho 5.01)
+    float vu = juce::Decibels::gainToDecibels (value * 5.012f, -40.f);
     float a = toA (vu);
     g.setColour (juce::Colour (0xff111111));
     g.drawLine (cx, cy, cx + std::sin (a) * R * 0.9f, cy - std::cos (a) * R * 0.9f, 1.6f);
@@ -72,6 +72,10 @@ ResonanzSSLAudioProcessorEditor::ResonanzSSLAudioProcessorEditor (ResonanzSSLAud
     aA = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, "attack", attack);
     reA = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, "release", release);
     cA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, "clip", clipBtn);
+    for (int i = 0; i < p.getNumPrograms(); ++i) presetBox.addItem (p.getProgramName (i), i + 1);
+    presetBox.setSelectedId (p.getCurrentProgram() + 1, juce::dontSendNotification);
+    presetBox.onChange = [this] { const int id = presetBox.getSelectedId(); if (id > 0) proc.setCurrentProgram (id - 1); };
+    addAndMakeVisible (presetBox);
     setSize (900, 520); startTimerHz (30);
 }
 ResonanzSSLAudioProcessorEditor::~ResonanzSSLAudioProcessorEditor() { setLookAndFeel (nullptr); }
@@ -84,7 +88,7 @@ void ResonanzSSLAudioProcessorEditor::paint (juce::Graphics& g) {
     g.setColour (juce::Colour (0xff1c1c1c)); g.fillRect (0, 0, getWidth(), 50);
     g.setColour (cream); g.setFont (juce::FontOptions (26.f, juce::Font::bold));
     g.drawText ("RESONANZ SSL", 20, 8, 400, 34, juce::Justification::centredLeft);
-    g.setFont (juce::FontOptions (11.f)); g.drawText ("SERIES 4000 CHANNEL & BUS COMPRESSOR  -  1981", getWidth() - 420, 8, 400, 34, juce::Justification::centredRight);
+    g.setFont (juce::FontOptions (11.f)); g.drawText ("SERIES 4000 CHANNEL & BUS COMPRESSOR  -  1981", getWidth() - 300, 8, 280, 34, juce::Justification::centredRight);
     for (int x : { 10, getWidth() - 20 }) for (int y : { 60, getHeight() - 20 }) { g.setColour (juce::Colours::silver); g.fillEllipse ((float) x, (float) y, 10, 10); }
 }
 
@@ -97,9 +101,13 @@ void ResonanzSSLAudioProcessorEditor::resized() {
     }
     ratio.setBounds (30, 490, 90, 22); attack.setBounds (130, 490, 90, 22); release.setBounds (230, 490, 90, 22);
     clipBtn.setBounds (740, 488, 140, 26);
+    presetBox.setBounds (getWidth() / 2 - 20, 14, 200, 22);
 }
 
 void ResonanzSSLAudioProcessorEditor::timerCallback() {
-    vuL.value = proc.vuL; vuR.value = proc.vuR;
-    vuGR.value = juce::Decibels::decibelsToGain (-proc.grMeter.load()) * 0.126f; vuL.repaint(); vuR.repaint(); vuGR.repaint();
+    vuL.value = proc.vuL.load(); vuR.value = proc.vuR.load();
+    // GR: ponteiro em 0 VU sem compressão, desce conforme a redução de ganho
+    vuGR.value = juce::Decibels::decibelsToGain (-proc.grMeter.load()) / 5.012f;
+    if (presetBox.getSelectedId() != proc.getCurrentProgram() + 1)
+        presetBox.setSelectedId (proc.getCurrentProgram() + 1, juce::dontSendNotification); vuL.repaint(); vuR.repaint(); vuGR.repaint();
 }

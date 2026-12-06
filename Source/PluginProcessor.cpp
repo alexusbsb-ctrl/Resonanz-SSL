@@ -89,7 +89,7 @@ void ResonanzSSLAudioProcessor::processBlock (juce::AudioBuffer<float>& buf, juc
 
     const float aC = std::exp (-1.f / (0.001f * atkMs * (float) sr));
     const float limRel = std::exp (-1.f / (0.05f * (float) sr));
-    float maxGr = 0, pk[2] {};
+    float maxGr = 0, pk[2] {}, sq[2] {};
     for (int i = 0; i < n; ++i) {
         float s[2] {};
         for (int c = 0; c < nCh; ++c) {
@@ -123,12 +123,55 @@ void ResonanzSSLAudioProcessor::processBlock (juce::AudioBuffer<float>& buf, juc
             y = juce::jlimit (-1.f, 1.f, sanitize (y));                // proteção final NaN/denormal/hard ceiling
             buf.setSample (c, i, y);
             pk[c] = juce::jmax (pk[c], std::abs (y));
+            sq[c] += y * y;
         }
     }
-    // Balística VU (~300 ms)
+    // Balística VU (~300 ms) sobre RMS (energia), não pico — o VU real responde à média
     const float vuC = std::exp (-(float) n / (0.3f * (float) sr));
-    for (int c = 0; c < 2; ++c) vuState[c] = sanitize (vuC * vuState[c] + (1 - vuC) * pk[nCh > 1 ? c : 0]);
-    vuL = vuState[0]; vuR = vuState[1]; grMeter = maxGr;
+    for (int c = 0; c < 2; ++c) {
+        const float ms = n > 0 ? sq[nCh > 1 ? c : 0] / (float) n : 0.f;
+        vuState[c] = sanitize (vuC * vuState[c] + (1 - vuC) * ms);
+    }
+    vuL = std::sqrt (vuState[0]); vuR = std::sqrt (vuState[1]); grMeter = maxGr;
+}
+
+// ---------------- Presets de fábrica ----------------
+namespace {
+struct Preset {
+    const char* name;
+    float drive, hpf, low, lmid, lmidf, hmid, hmidf, high, thresh;
+    int ratio, attack, release;
+    float makeup, output, mix; bool clip;
+};
+const Preset presets[] = {
+    //  nome                 drive hpf  low  lmid lmidf  hmid hmidf  high thr  rat atk rel  mk   out  mix  clip
+    { "Init / Clean",          6, 16,   0,   0,  600,   0, 3000,   0, -10, 1,  3,  4,   0,   0, 100, true },
+    { "Mix Bus Glue",          4, 20,   1,   0,  600,  0.5f, 3500, 1.5f, -14, 0, 4,  4,   2,   0, 100, true },
+    { "Punchy Drums",         10, 30,   3, -2.5f, 450, 2, 4000,   2,   -18, 1,  3,  1,   4,  -1,  80, true },
+    { "Warm Vocal",            8, 90,  -1, -1.5f, 350, 2.5f, 3000, 3, -16, 1,  2,  2,   3,   0, 100, true },
+    { "Fat Bass",             12, 25,   4,   2,  250, -1.5f, 2500, -2, -15, 1, 4,  3,   3,  -1, 100, true },
+    { "Master Polish",         3, 18, 0.5f, -0.5f, 500, 0.5f, 5000, 1.5f, -8, 0, 5, 4,  1.5f, -0.5f, 100, true },
+};
+constexpr int numPresets = (int) (sizeof (presets) / sizeof (presets[0]));
+}
+
+int ResonanzSSLAudioProcessor::getNumPrograms() { return numPresets; }
+const juce::String ResonanzSSLAudioProcessor::getProgramName (int i) {
+    return juce::isPositiveAndBelow (i, numPresets) ? juce::String (presets[i].name) : juce::String();
+}
+void ResonanzSSLAudioProcessor::setCurrentProgram (int i) {
+    if (! juce::isPositiveAndBelow (i, numPresets)) return;
+    currentProgram = i;
+    const auto& p = presets[i];
+    auto set = [&] (const char* id, float v) {
+        if (auto* prm = apvts.getParameter (id))
+            prm->setValueNotifyingHost (prm->convertTo0to1 (v));
+    };
+    set ("drive", p.drive); set ("hpf", p.hpf); set ("low", p.low); set ("lmid", p.lmid);
+    set ("lmidf", p.lmidf); set ("hmid", p.hmid); set ("hmidf", p.hmidf); set ("high", p.high);
+    set ("thresh", p.thresh); set ("ratio", (float) p.ratio); set ("attack", (float) p.attack);
+    set ("release", (float) p.release); set ("makeup", p.makeup); set ("output", p.output);
+    set ("mix", p.mix); set ("clip", p.clip ? 1.f : 0.f);
 }
 
 void ResonanzSSLAudioProcessor::getStateInformation (juce::MemoryBlock& d) {
