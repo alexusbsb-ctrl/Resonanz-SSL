@@ -71,6 +71,27 @@ ResonanzSSLAudioProcessorEditor::ResonanzSSLAudioProcessorEditor (ResonanzSSLAud
     presetBox.setSelectedId (p.getCurrentProgram() + 1, juce::dontSendNotification);
     presetBox.onChange = [this] { const int id = presetBox.getSelectedId(); if (id > 0) proc.setCurrentProgram (id - 1); };
     addAndMakeVisible (presetBox);
+    struct B { juce::TextButton* b; const char* id; juce::uint32 on; };
+    for (auto& x : { B { &eqBtn, "eqIn", 0xff30c050 }, B { &dynBtn, "dynIn", 0xffffa020 }, B { &soloBtn, "solo", 0xfff0d020 },
+                     B { &cutBtn, "cut", 0xffe02010 }, B { &dimBtn, "dim", 0xfff0b020 } }) {
+        x.b->setClickingTogglesState (true);
+        x.b->setColour (juce::TextButton::buttonColourId, juce::Colour (0xff2a2a2a));
+        x.b->setColour (juce::TextButton::buttonOnColourId, juce::Colour (x.on));
+        x.b->setColour (juce::TextButton::textColourOffId, cream);
+        x.b->setColour (juce::TextButton::textColourOnId, ink);
+        addAndMakeVisible (x.b);
+        btnAtt.add (new juce::AudioProcessorValueTreeState::ButtonAttachment (p.apvts, x.id, *x.b));
+    }
+    eqBtn.setTooltip ("Liga/desliga o equalizador"); dynBtn.setTooltip ("Liga/desliga o compressor");
+    soloBtn.setTooltip ("Escuta em mono"); cutBtn.setTooltip ("Muta a saida"); dimBtn.setTooltip ("Abaixa a saida em 20 dB");
+    fader.setColour (juce::Slider::thumbColourId, juce::Colour (0xffd8d8d8));
+    fader.setColour (juce::Slider::trackColourId, juce::Colour (0xff101010));
+    fader.setColour (juce::Slider::backgroundColourId, juce::Colour (0xff101010));
+    fader.setColour (juce::Slider::textBoxTextColourId, cream);
+    fader.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+    fader.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 60, 14);
+    addAndMakeVisible (fader);
+    fA = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (p.apvts, "fader", fader);
     setSize (1000, 560); startTimerHz (30);
 }
 ResonanzSSLAudioProcessorEditor::~ResonanzSSLAudioProcessorEditor() { setLookAndFeel (nullptr); }
@@ -112,13 +133,16 @@ void ResonanzSSLAudioProcessorEditor::paint (juce::Graphics& g) {
         g.drawText ((m > 0 ? "+" : "") + juce::String (m), xMaster + 34, (int) y - 7, 30, 14, juce::Justification::centredRight);
     }
     g.setFont (juce::FontOptions (12.f, juce::Font::bold));
-    g.drawText ("RATIO", xComp + 118, 320, 90, 22, juce::Justification::centredLeft);
-    g.drawText ("ATTACK ms", xComp + 118, 370, 100, 22, juce::Justification::centredLeft);
-    g.drawText ("RELEASE s", xComp + 118, 420, 100, 22, juce::Justification::centredLeft);
+    g.drawText ("RATIO", xComp + 18, 308, 90, 18, juce::Justification::centredLeft);
+    g.drawText ("ATTACK ms", xComp + 18, 368, 100, 18, juce::Justification::centredLeft);
+    g.drawText ("RELEASE s", xComp + 18, 428, 100, 18, juce::Justification::centredLeft);
+    g.drawText ("FADER", xComp + 140, 308, 90, 18, juce::Justification::centred);
+    g.setFont (juce::FontOptions (11.f, juce::Font::bold));
+    g.drawText ("CHANNEL", xLogo, 352, xEq, 16, juce::Justification::centred);
     g.setColour (juce::Colour (0xff555555)); g.drawLine ((float) xComp + 20, 300, (float) xMaster - 20, 300, 1.f);
     g.setFont (juce::FontOptions ("Georgia", 34.f, juce::Font::bold)); g.setColour (cream.withAlpha (0.85f));
-    g.drawText ("SSL", xMaster, H - 90, W - xMaster, 40, juce::Justification::centred);
-    g.setFont (juce::FontOptions ("Georgia", 13.f, juce::Font::plain)); g.drawText ("Resonanz Audio", xMaster, H - 52, W - xMaster, 18, juce::Justification::centred);
+    g.drawText ("SSL", xMaster, H - 60, W - xMaster, 32, juce::Justification::centred);
+    g.setFont (juce::FontOptions ("Georgia", 13.f, juce::Font::plain)); g.drawText ("Resonanz Audio", xMaster, H - 30, W - xMaster, 18, juce::Justification::centred);
 }
 
 void ResonanzSSLAudioProcessorEditor::resized() {
@@ -135,11 +159,17 @@ void ResonanzSSLAudioProcessorEditor::resized() {
     const int cx = xComp + 18;
     place (8, cx, 40, 80); place (9, cx, 140, 70); place (11, cx + 120, 140, 70);
     vuGR.setBounds (xComp + 160, 40, 60, 95);
-    ratio.setBounds (cx, 320, 90, 22); attack.setBounds (cx, 370, 90, 22); release.setBounds (cx, 420, 90, 22);
+    ratio.setBounds (cx, 328, 90, 22); attack.setBounds (cx, 388, 90, 22); release.setBounds (cx, 448, 90, 22);
+    fader.setBounds (xComp + 155, 328, 60, 210);
+    // Botões do canal (coluna do logo): EQ / DYN em cima, SOLO / CUT embaixo
+    const int bw = 70, bh = 30, bx = xLogo + (xEq - 2 * bw - 10) / 2;
+    eqBtn.setBounds (bx, 372, bw, bh); dynBtn.setBounds (bx + bw + 10, 372, bw, bh);
+    soloBtn.setBounds (bx, 412, bw, bh); cutBtn.setBounds (bx + bw + 10, 412, bw, bh);
     // MASTER: medidores L e R, knob de saída e safety clip
     vuL.setBounds (xMaster + 90, 52, 80, 292); vuR.setBounds (xMaster + 180, 52, 80, 292);
     place (10, xMaster + 105, 365, 90);
-    clipBtn.setBounds (xMaster + 100, 470, 130, 24);
+    clipBtn.setBounds (xMaster + 40, 470, 130, 24);
+    dimBtn.setBounds (xMaster + 190, 467, 70, 30);
     presetBox.setBounds (xLogo + 15, 310, xEq - 30, 24);
 }
 

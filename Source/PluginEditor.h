@@ -32,4 +32,9 @@ private:
     juce::ToggleButton clipBtn { "SAFETY CLIP" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> rA, aA, reA;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> cA;
+    // Botões de console: EQ, DYN, SOLO, CUT, DIM + fader
+    juce::TextButton eqBtn { "EQ" }, dynBtn { "DYN" }, soloBtn { "SOLO" }, cutBtn { "CUT" }, dimBtn { "DIM" };
+    juce::OwnedArray<juce::AudioProcessorValueTreeState::ButtonAttachment> btnAtt;
+    juce::Slider fader { juce::Slider::LinearVertical, juce::Slider::TextBoxBelow };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> fA;
 };

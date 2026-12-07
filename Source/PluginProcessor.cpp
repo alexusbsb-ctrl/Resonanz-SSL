@@ -26,6 +26,11 @@ APVTS::ParameterLayout ResonanzSSLAudioProcessor::createLayout() {
     f ("output", "Output", -24.f, 12.f, 0.f);
     f ("mix", "Mix", 0.f, 100.f, 100.f);
     p.push_back (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "clip", 1 }, "Safety Clipper", true));
+    auto b = [&] (const char* id, const char* n, bool d) {
+        p.push_back (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { id, 1 }, n, d)); };
+    b ("eqIn", "EQ In", true); b ("dynIn", "Dynamics In", true);
+    b ("solo", "Solo (Mono)", false); b ("cut", "Cut", false); b ("dim", "Dim", false);
+    f ("fader", "Fader", -60.f, 10.f, 0.f, 2.f);
     return { p.begin(), p.end() };
 }
 
@@ -75,6 +80,12 @@ void ResonanzSSLAudioProcessor::processBlock (juce::AudioBuffer<float>& buf, juc
     const float makeup = juce::Decibels::decibelsToGain (v ("makeup"));
     const float outG = juce::Decibels::decibelsToGain (v ("output")), mix = v ("mix") / 100.f;
     const bool clip = v ("clip") > 0.5f;
+    const bool eqIn = v ("eqIn") > 0.5f, dynIn = v ("dynIn") > 0.5f, mono = v ("solo") > 0.5f;
+    // Ganho pós-processamento: fader x DIM (-20 dB) x CUT (mute); suavizado para não estalar
+    const float faderDb = v ("fader");
+    const float postTarget = (v ("cut") > 0.5f ? 0.f : 1.f) * (v ("dim") > 0.5f ? 0.1f : 1.f)
+                           * (faderDb <= -59.9f ? 0.f : juce::Decibels::decibelsToGain (faderDb));
+    const float postC = std::exp (-1.f / (0.01f * (float) sr));
 
     juce::AudioBuffer<float> dry; dry.makeCopyOf (buf, true);
 
@@ -94,7 +105,7 @@ void ResonanzSSLAudioProcessor::processBlock (juce::AudioBuffer<float>& buf, juc
         float s[2] {};
         for (int c = 0; c < nCh; ++c) {
             float x = buf.getSample (c, i);
-            x = high[c].processSample (hmid[c].processSample (lmid[c].processSample (low[c].processSample (hpf[c].processSample (x)))));
+            if (eqIn) x = high[c].processSample (hmid[c].processSample (lmid[c].processSample (low[c].processSample (hpf[c].processSample (x)))));
             s[c] = x;
         }
         // Bus compressor VCA (sidechain estéreo linkado, feed-forward)
@@ -105,13 +116,15 @@ void ResonanzSSLAudioProcessor::processBlock (juce::AudioBuffer<float>& buf, juc
         float rC = std::exp (-1.f / (0.001f * rMs * (float) sr));
         compEnv = gr > compEnv ? aC * compEnv + (1 - aC) * gr : rC * compEnv + (1 - rC) * gr;
         compEnv = sanitize (compEnv);
-        maxGr = juce::jmax (maxGr, compEnv);
-        float g = juce::Decibels::decibelsToGain (-compEnv) * makeup;
+        float g = 1.f;
+        if (dynIn) { maxGr = juce::jmax (maxGr, compEnv); g = juce::Decibels::decibelsToGain (-compEnv) * makeup; }
+        postGain = postC * postGain + (1 - postC) * postTarget;
         for (int c = 0; c < nCh; ++c) {
             float y = outT[c].process (s[c] * g, 1.2f);               // transformador de saída
-            y = (y * mix + dry.getSample (c, i) * (1 - mix)) * outG;
+            y = (y * mix + dry.getSample (c, i) * (1 - mix)) * outG * postGain;
             s[c] = y;
         }
+        if (mono && nCh > 1) s[0] = s[1] = 0.5f * (s[0] + s[1]);   // SOLO: escuta em mono
         // Limiter de segurança (brickwall -0.3 dBFS, linkado)
         const float ceil = 0.966f;
         float peak = juce::jmax (std::abs (s[0]), std::abs (s[1]));
@@ -182,6 +195,7 @@ void ResonanzSSLAudioProcessor::setCurrentProgram (int i) {
     set ("thresh", p.thresh); set ("ratio", (float) p.ratio); set ("attack", (float) p.attack);
     set ("release", (float) p.release); set ("makeup", p.makeup); set ("output", p.output);
     set ("mix", p.mix); set ("clip", p.clip ? 1.f : 0.f);
+    set ("eqIn", 1.f); set ("dynIn", 1.f); set ("solo", 0.f); set ("cut", 0.f); set ("dim", 0.f); set ("fader", 0.f);
 }
 
 void ResonanzSSLAudioProcessor::getStateInformation (juce::MemoryBlock& d) {
